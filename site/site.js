@@ -23,9 +23,11 @@
   disclosure.addEventListener('toggle', () => {
     if (!mobile.matches && !disclosure.open) disclosure.open = true;
   });
+  const indexHeadings = () => [...main.querySelectorAll('h2, h3, h4')]
+    .filter(heading => !heading.closest('.plot-legend'));
   // IDs persist across dataset changes so existing section links stay usable.
   const used = new Set([...document.querySelectorAll('[id]')].map(el => el.id));
-  main.querySelectorAll('h2, h3, h4').forEach((heading, i) => {
+  indexHeadings().forEach((heading, i) => {
     if (!heading.id) {
       const base = heading.textContent.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'section';
       let id = base;
@@ -82,7 +84,7 @@
   }
   function rebuild() {
     updateContextLinks();
-    const headings = [...main.querySelectorAll('h2, h3, h4')].filter(el => !el.closest('[hidden]'));
+    const headings = indexHeadings().filter(el => !el.closest('[hidden]'));
     const parents = [], roots = [];
     entries = headings.map(target => {
       const link = document.createElement('a');

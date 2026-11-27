@@ -227,7 +227,8 @@ def test_report_discovers_versions_and_renders_offline_page(tmp_path: Path) -> N
     assert "Plotly.relayout(chart" in page
     assert "layout.margin.b+extraHeight" in page
     assert "Plotly.newPlot(figure" in page and "Plotly.purge(figure)" in page
-    assert "row.input_modality === 'text-image' ? 'square' : 'x'" in page
+    assert 'for="roc-smoothing-0">Smoothing</label>' in page
+    assert 'id="roc-smoothing-1" type="range" min="0" max="100" value="0"' in page
     assert "if (row.model.startsWith('LTS')) return '#ffa965'" in page
     assert "if (row.model.startsWith('ACTL ')) return '#70b7ff'" in page
     assert "Invented shark item" not in page

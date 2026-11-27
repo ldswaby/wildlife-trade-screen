@@ -113,11 +113,14 @@ button:hover { background: var(--selected); }
 select { max-width: 100%; min-width: 145px; }
 .tab[aria-selected="true"], .plot-tools [aria-pressed="true"] { background: var(--selected); color: var(--text); border-color: var(--active-border); }
 .dataset-panel { padding-top: 10px; min-width: 0; }
-.plot-tools { display: flex; gap: 8px; margin-top: 12px; }
+.plot-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.roc-smoothing { display: inline-flex; align-items: center; gap: 8px; margin-inline-start: 8px; font-size: 14px; }
+.roc-smoothing input { width: 100px; margin: 0; accent-color: var(--text); }
+.roc-smoothing output { min-width: 3ch; font-variant-numeric: tabular-nums; text-align: end; }
 .chart { width: 100%; height: 620px; }
 .plot-legend { color: var(--text); display: grid; gap: 12px; margin: 8px 0 18px; }
-.legend-swatch { width: 22px; height: 8px; border-top: 3px solid; flex: none; margin-top: 7px; }
-.legend-marker { width: 22px; flex: none; text-align: center; font-size: 19px; font-weight: 700; line-height: 1; margin-top: 1px; }
+.legend-swatch { width: 44px; height: 8px; flex: none; margin-top: 5px; }
+.legend-marker { width: 44px; flex: none; text-align: center; font-size: 19px; font-weight: 700; line-height: 1; margin-top: 1px; }
 .exports, .resource-exports { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
 .resource-panel { background: var(--surface); margin: 28px 0; padding: 16px; border: 1px solid var(--border); border-radius: 6px; overflow-x: auto; }
 .resource-panel h3 { margin-top: 0; }
@@ -187,6 +190,8 @@ tr.published-row td { background: var(--selected); }
 .report-page .selection-message:empty { display: none; }
 .report-page .selection-guide { margin-top: 12px; }
 .report-page .plot-legend { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 20px; }
+.report-page .roc-legend-group { display: grid; align-content: start; gap: 5px; }
+.report-page .roc-legend-group h4 { margin: 0 0 2px; font-size: 14px; }
 .report-page .readonly-legend-item { display: flex; align-items: flex-start; gap: 9px; font-size: 13px; line-height: 1.45; }
 .page-index a.index-detail { padding-left: 34px; font-size: 12px; }
 @media (max-width: 700px) {

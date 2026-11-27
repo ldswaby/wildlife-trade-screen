@@ -19,16 +19,20 @@ def test_nested_index_collapses_preserves_state_and_reveals_link_targets() -> No
       const panels=[0,1].map(i=>({id:'panel-'+i,hidden:i!==0,
         getAttribute:()=> 'tab-'+i,querySelector:()=>null}));
       const tabs=[{textContent:'Sharks'},{textContent:'Birds'}];
-      function heading(id,level,top,panel=null) {
+      function heading(id,level,top,panel=null,inLegend=false) {
         return {id,tagName:'H'+level,textContent:id,parentElement:null,
-          closest:()=>panel?.hidden?panel:null,contains(target){return target===this},
+          closest:selector=>selector==='.plot-legend'&&inLegend ? {} :
+            selector==='[hidden]'&&panel?.hidden ? panel : null,
+          contains(target){return target===this},
           matches:()=>false,getBoundingClientRect:()=>({top:top-scroll}),
           scrollIntoView(){}};
       }
       const headings=[heading('introduction',2,0),heading('setup',2,400),
         heading('evaluation',3,600),heading('detail',4,800),heading('results',2,1200),
         ...panels.flatMap((panel,i)=>[heading('dataset-'+i,3,1300,panel),
-          heading('dataset-detail-'+i,4,1400,panel)]),
+          heading('dataset-detail-'+i,4,1400,panel),
+          heading('roc-title-'+i,3,1450,panel),
+          heading('legend-model-'+i,4,1475,panel,true)]),
         heading('conclusion',2,1600)];
       const main={querySelector:()=>panels.find(p=>!p.hidden),
         querySelectorAll:s=>s==='h2, h3, h4'?headings:[]};
@@ -55,6 +59,7 @@ def test_nested_index_collapses_preserves_state_and_reveals_link_targets() -> No
       const children=id=>group(id).children.find(c=>c.className==='index-children');
       const initial={setup:children('setup').hidden,evaluation:children('evaluation').hidden,
         results:children('results').hidden,leafToggle:!!toggle('conclusion')};
+      const initialRoc={figure:!!group('roc-title-0'),legend:!!group('legend-model-0')};
       toggle('setup').events.click();
       const nestedStillOpen=!children('evaluation').hidden;
       toggle('evaluation').events.click();
@@ -66,11 +71,13 @@ def test_nested_index_collapses_preserves_state_and_reveals_link_targets() -> No
       panels[0].hidden=true;panels[1].hidden=false;rebuild();
       const switched={setup:!children('setup').hidden,evaluation:!children('evaluation').hidden,
         results:!children('results').hidden,newDataset:!!group('dataset-1'),oldDataset:!!group('dataset-0')};
+      const switchedRoc={figure:!!group('roc-title-1'),legend:!!group('legend-model-1')};
       const newGroupExpanded=!children('dataset-1').hidden;
       panels[1].hidden=true;panels[0].hidden=false;rebuild();
       const restoredGroupCollapsed=children('dataset-0').hidden;
       const attributes=toggle('setup').attributes;
-      process.stdout.write(JSON.stringify({initial,nestedStillOpen,current,revealed,switched,
+      process.stdout.write(JSON.stringify({initial,initialRoc,switchedRoc,
+        nestedStillOpen,current,revealed,switched,
         newGroupExpanded,restoredGroupCollapsed,attributes}));
     """,
         "site/site.js",
@@ -82,6 +89,7 @@ def test_nested_index_collapses_preserves_state_and_reveals_link_targets() -> No
         "leafToggle": False,
     }
     assert result["nestedStillOpen"]
+    assert result["initialRoc"] == result["switchedRoc"] == {"figure": True, "legend": False}
     assert result["newGroupExpanded"]
     assert result["restoredGroupCollapsed"]
     assert result["current"] == "#setup"

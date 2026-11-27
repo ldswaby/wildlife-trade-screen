@@ -99,17 +99,17 @@ function draw(panel, key) {
   const rows = study[key].rows;
   const chart = panel.querySelector('.chart');
   const legendBox = panel.querySelector('.plot-legend');
+  const smoothingSlider = panel.querySelector('.roc-smoothing input');
+  const smoothingValue = panel.querySelector('.roc-smoothing output');
   const references = [
     {id:'random',name:'Random review (expected)',color:'#94a3b8'},
     {id:'recall',name:'95% TPR reference',color:'#f08b9b'}
   ];
   const visibleReferences = new Set(references.map(r=>r.id));
   let dragMode = 'zoom';
+  let smoothing = 0;
   let plotReady = Promise.resolve();
-  const plottable = rows.filter(r => r.point || (r.metrics &&
-    r.metrics.positive_recall !== null &&
-    r.metrics.false_positive_rate !== null &&
-    ['complete','finished with failures'].includes(r.status)));
+  const plottable = WildlifeReport.plottableRows(rows);
   const colorFor = row => {
     if (row.kind === 'published') {
       if (row.model.startsWith('ACTL ')) return '#70b7ff';
@@ -120,52 +120,62 @@ function draw(panel, key) {
   const siteControls = WildlifeReport.createSelection(panel,key,rows,plottable,()=>render());
   const selectedRows = () => siteControls.rows();
   const rowLabel = row => WildlifeReport.seriesLabel(row);
-  function traces() {
+  const legendGroups = () => WildlifeReport.rocLegendGroups(selectedRows(),
+    references.filter(reference => visibleReferences.has(reference.id)));
+  function traces(includeHover = true) {
     const output = [];
     for (const row of selectedRows()) {
       const color = colorFor(row);
+      const {dash, symbol, zorder} = WildlifeReport.rocStyle(row);
       const coverageNote = row.kind === 'measured'
         ? `<br>Coverage ${row.valid_predictions}/${row.metrics.n} ` +
           `(${(row.coverage*100).toFixed(1)}%)` +
           ` · ${row.failures} failures (always reviewed)` : '';
       if (row.point) {
-        const symbol = row.kind === 'published'
-          ? (row.input_modality === 'text-image' ? 'square' : 'x') : 'diamond';
         output.push({x:[row.point[0]*100],y:[row.point[1]*100],mode:'markers',
-          name:rowLabel(row),marker:{size:13,symbol,color},cliponaxis:row.valid_predictions!==0,
+          legendgroup:row.series,
+          name:rowLabel(row),marker:{size:13,symbol,color},zorder,cliponaxis:row.valid_predictions!==0,
           hovertemplate:'%{x:.1f}% FPR · %{y:.1f}% TPR' +
             coverageNote + '<extra>%{fullData.name}</extra>'});
       } else if (row.points && row.points.length) {
-        output.push({x:row.points.map(p=>p[0]*100),y:row.points.map(p=>p[1]*100),
-          customdata:row.thresholds,legendgroup:row.series,
-          mode:'lines',line:{shape:'hv',width:2.4,color,dash:row.prompt==='few-shot'?'dash':'solid'},
-          name:rowLabel(row),hovertemplate:'%{x:.1f}% FPR · %{y:.1f}% TPR' +
-            '<br>Cutoff %{customdata}' +
-            coverageNote + '<extra>%{fullData.name}</extra>'});
+        const {x, y, shape} = WildlifeReport.rocLine(row.points, smoothing);
+        const thresholdHover = {customdata:row.thresholds,
+          hovertemplate:'%{x:.1f}% FPR · %{y:.1f}% TPR<br>Cutoff %{customdata}' +
+            coverageNote + '<extra>%{fullData.name}</extra>'};
+        output.push({x,y,legendgroup:row.series,mode:'lines',line:{shape,width:2.4,color,dash},
+          name:rowLabel(row),zorder,...(smoothing === 0 ? thresholdHover : {hoverinfo:'skip'})});
+        if (smoothing > 0 && includeHover) {
+          const measured = WildlifeReport.rocLine(row.points, 0);
+          output.push({x:measured.x,y:measured.y,mode:'markers',name:rowLabel(row),
+            showlegend:false,legendgroup:row.series,zorder,marker:{size:8,opacity:0},
+            ...thresholdHover});
+        }
         output.push({x:[row.metrics.false_positive_rate*100],
           y:[row.metrics.positive_recall*100],
-          mode:'markers',name:rowLabel(row),showlegend:false,legendgroup:row.series,
+          mode:'markers',name:rowLabel(row),showlegend:false,legendgroup:row.series,zorder:3,
           marker:{size:9,color,line:{color:'white',width:1}},
           hovertemplate:'Fixed 0.5 cutoff<br>%{x:.1f}% FPR · %{y:.1f}% TPR' +
             coverageNote + '<extra>%{fullData.name}</extra>'});
       } else if (row.metrics) {
         output.push({x:[row.metrics.false_positive_rate*100],
           y:[row.metrics.positive_recall*100],
-          mode:'markers',name:rowLabel(row),marker:{size:12,color},
+          mode:'markers',name:rowLabel(row),marker:{size:12,color,symbol},zorder,legendgroup:row.series,
           hovertemplate:'%{x:.1f}% FPR · %{y:.1f}% TPR' +
             coverageNote + '<extra>%{fullData.name}</extra>'});
       }
     }
     if (visibleReferences.has('random')) output.push({
-      x:[0,100],y:[0,100],mode:'lines',name:references[0].name,
+      x:[0,100],y:[0,100],mode:'lines',name:references[0].name,zorder:2,
+      legendgroup:'reference:' + references[0].id,
       line:{color:references[0].color,dash:'dot',width:1.5}});
     if (visibleReferences.has('recall')) output.push({
-      x:[0,100],y:[95,95],mode:'lines',name:references[1].name,
+      x:[0,100],y:[95,95],mode:'lines',name:references[1].name,zorder:2,
+      legendgroup:'reference:' + references[1].id,
       line:{color:references[1].color,dash:'dot',width:1.5}});
     return output;
   }
   function renderLegend() {
-    siteControls.legend(legendBox,selectedRows(),colorFor,references);
+    siteControls.legend(legendBox,legendGroups(),colorFor);
   }
   function plotLayout() {
     return {...figureTheme,margin:{l:95,r:20,t:25,b:90},
@@ -177,10 +187,20 @@ function draw(panel, key) {
       showlegend:false,dragmode:dragMode,uirevision:key,hovermode:'closest'};
   }
   function renderPlot() {
-    plotReady=Plotly.react(chart,traces(),plotLayout(),
+    const layout = plotLayout();
+    for (const axis of ['xaxis', 'yaxis']) {
+      const range = chart._fullLayout?.[axis]?.range;
+      if (range) layout[axis].range = [...range];
+    }
+    plotReady=Plotly.react(chart,traces(),layout,
       {responsive:true,displayModeBar:false,scrollZoom:false,displaylogo:false});
   }
   function render() { renderLegend(); renderPlot(); }
+  smoothingSlider.oninput=()=>{
+    smoothing = smoothingSlider.valueAsNumber;
+    smoothingValue.value = String(smoothing);
+    renderPlot();
+  };
   function setDragMode(mode) {
     dragMode=mode;
     panel.querySelector('.zoom').setAttribute('aria-pressed',String(mode==='zoom'));
@@ -199,9 +219,19 @@ function draw(panel, key) {
     const figure=document.createElement('div');
     figure.style.cssText='position:fixed;left:-10000px;top:0';
     document.body.append(figure);
-    const exportTraces=traces();
-    const legendCount=exportTraces.filter(trace=>trace.showlegend!==false).length;
-    const extraHeight=Math.max(80,legendCount*27+40);
+    const plotTraces = traces(false);
+    const groups = legendGroups();
+    const visibleTraces = new Map(plotTraces.filter(trace => trace.showlegend !== false)
+      .map(trace => [trace.legendgroup,trace]));
+    let rank = 0;
+    // Reuse the plotted trace swatches and the same group/entry order as the page.
+    const legendTraces = groups.flatMap(group => group.entries.map(({row,reference,name},index) => ({
+      ...visibleTraces.get(row ? row.series : 'reference:' + reference.id),
+      name,legendgroup:group.id,legendrank:rank++,
+      ...(index === 0 ? {legendgrouptitle:{text:group.name}} : {})
+    })));
+    const exportTraces = [...legendTraces, ...plotTraces.filter(trace => trace.showlegend === false)];
+    const extraHeight=Math.max(80,legendTraces.length*22+groups.length*26+40);
     const width=Math.max(1000,chart.clientWidth), height=chart.clientHeight;
     const layout=plotLayout();
     layout.margin={...layout.margin,b:layout.margin.b+extraHeight,autoexpand:false};
@@ -209,11 +239,12 @@ function draw(panel, key) {
     addExportGuide(layout,
       panel.querySelector('[id^="roc-title-"]').textContent,
       panel.querySelector('.roc-figure figcaption'),
-      document.getElementById(panel.getAttribute('aria-labelledby')).textContent,width);
+      document.getElementById(panel.getAttribute('aria-labelledby')).textContent +
+        ' · Smoothing ' + smoothing + '/100',width);
 
     layout.showlegend=true;
     layout.legend={orientation:'v',x:0,y:-0.15,yanchor:'top',
-      traceorder:'normal',font:{size:11}};
+      traceorder:'grouped',tracegroupgap:6,font:{size:11}};
     layout.xaxis.range=[...chart._fullLayout.xaxis.range];
     layout.yaxis.range=[...chart._fullLayout.yaxis.range];
     layout.xaxis.autorange=false; layout.yaxis.autorange=false;

@@ -46,6 +46,159 @@ def rows(inputs: tuple[str, ...] = ("title", "title_and_desc")) -> list[dict[str
 
 
 @pytest.mark.parametrize(
+    "task,input_", [("sharks", "title_and_desc"), ("animals", "title"), ("birds", "combined_text")]
+)
+def test_default_roc_view_selects_plottable_zero_shot_models(task: str, input_: str) -> None:
+    alternate = "title_and_desc" if input_ == "title" else "title"
+    evidence = rows((input_, alternate))
+    evidence.append({"kind": "published", "series": "published-point", "point": [0.3, 0.9]})
+    evidence.append({"kind": "published", "series": "f1-only"})
+    result = node(
+        r"""
+      const api=require(process.argv[1]);
+      const [task,input,rows]=PARAMETERS;
+      const full=api.defaultSelection(task+'-invented', rows);
+      const matches=row=>row.kind==='measured' && row.input===input && row.prompt==='zero-shot';
+      const missing=rows.find(matches);
+      delete missing.point;
+      const partial=api.defaultSelection(task+'-invented', rows);
+      const selected=api.selectRows(api.plottableRows(rows), partial);
+      process.stdout.write(JSON.stringify({full,partial,selected}));
+    """.replace("PARAMETERS", json.dumps([task, input_, evidence])),
+        "site/report.js",
+    )
+    assert result["full"] == {
+        "model": MODELS,
+        "prompt": ["zero-shot"],
+        "input": [input_],
+        "baselines": ["published-point"],
+    }
+    assert result["partial"]["model"] == MODELS[1:]
+    assert len(result["selected"]) == len(MODELS)
+
+
+def test_roc_curve_and_point_styles_include_input_and_prompt() -> None:
+    result = node(
+        r"""
+      const {rocStyle}=require(process.argv[1]);
+      const inputs=['title','title_and_desc','combined_text'];
+      const styles=inputs.map(input=>['zero-shot','few-shot'].map(prompt=>
+        rocStyle({kind:'measured',input,prompt,points:[[0,0],[1,1]]})));
+      const symbols=inputs.map(input=>rocStyle({kind:'measured',input,point:[0.1,0.8]}).symbol);
+      const chatSymbols=inputs.map(input=>rocStyle(
+        {kind:'measured',model:'gpt_6_luna_chat',input,point:[0.1,0.8]}).symbol);
+      const published=['text','text-image'].map(input_modality=>
+        rocStyle({kind:'published',input_modality}).symbol);
+      process.stdout.write(JSON.stringify({styles,symbols,chatSymbols,published}));
+    """,
+        "site/report.js",
+    )
+    assert [[style["dash"] for style in pair] for pair in result["styles"]] == [
+        ["15px,5px", "3px,3px"],
+        ["solid", "9px,3px,3px,3px"],
+        ["solid", "9px,3px,3px,3px"],
+    ]
+    assert result["styles"][1][0]["zorder"] > result["styles"][0][0]["zorder"]
+    assert result["symbols"] == ["diamond", "diamond-open", "diamond-open"]
+    assert result["chatSymbols"] == ["diamond-open", "diamond", "diamond"]
+    assert result["published"] == ["x", "square"]
+
+
+def test_roc_smoothing_preserves_endpoints_and_monotonicity() -> None:
+    # Include a nonzero starting point plus horizontal, vertical and tied-score jumps.
+    points = [(0.125, 0.25), (0.25, 0.25), (0.25, 0.5), (0.5, 0.75), (1, 1)]
+    result = node(
+        """
+        const {rocLine}=require(process.argv[1]), points=POINTS;
+        process.stdout.write(JSON.stringify([0,1,50,100].map(value=>rocLine(points,value))));
+        """.replace("POINTS", json.dumps(points)),
+        "site/report.js",
+    )
+    measured = [(x * 100, y * 100) for x, y in points]
+    assert result[0] == {
+        "x": [x for x, _ in measured],
+        "y": [y for _, y in measured],
+        "shape": "hv",
+    }
+    for line in result[1:]:
+        assert line["shape"] == "linear"
+        curve = list(zip(line["x"], line["y"], strict=True))
+        assert len(curve) == 1025
+        assert curve[0] == measured[0]
+        assert curve[-1] == measured[-1]
+        assert all(
+            x0 <= x1 and y0 <= y1 for (x0, y0), (x1, y1) in zip(curve[:-1], curve[1:], strict=True)
+        )
+    assert result[1] != result[2]
+
+
+def test_roc_smoothing_averages_a_right_angle_by_path_distance() -> None:
+    result = node(
+        """
+        const {rocLine}=require(process.argv[1]);
+        const coarse=[[0,0],[0.5,0],[0.5,0.5]];
+        const dense=[[0,0],[0.125,0],[0.125,0],[0.375,0],[0.5,0],[0.5,0.25],[0.5,0.5]];
+        const line=rocLine(coarse,100);
+        const denseLine=rocLine(dense,100);
+        const difference=Math.max(...['x','y'].flatMap(axis=>
+          line[axis].map((value,i)=>Math.abs(value-denseLine[axis][i]))));
+        process.stdout.write(JSON.stringify({
+          center:[line.x[512],line.y[512]],
+          difference,
+          empty:rocLine([],100),
+          stationary:rocLine([[0.25,0.5],[0.25,0.5]],100)
+        }));
+        """,
+        "site/report.js",
+    )
+    # The five-point-wide legs on either side of the corner contribute equal area.
+    assert result["center"] == pytest.approx([48.75, 1.25])
+    assert result["difference"] < 1e-10
+    assert result["empty"] == {"x": [], "y": [], "shape": "hv"}
+    assert result["stationary"] == {"x": [25, 25], "y": [50, 50], "shape": "hv"}
+
+
+def test_roc_legend_groups_visible_configurations_in_checkbox_order() -> None:
+    result = node(
+        """
+        const {rocLegendGroups}=require(process.argv[1]);
+        const row=(model,prompt,input)=>({kind:'measured',model,prompt,input});
+        const evidence=[
+          row('d3_27b_q4_k_m','few-shot','title_and_desc'),
+          row('gpt_6_luna_chat','zero-shot','title'),
+          {kind:'published',model:'LTS-text'},
+          row('d3_27b_q4_k_m','zero-shot','combined_text'),
+          row('d3_27b_q4_k_m','few-shot','title'),
+          row('d3_27b_q4_k_m','zero-shot','title'),
+        ];
+        const references=[{name:'Random review'},{name:'95% TPR reference'}];
+        const snapshot=rows=>rocLegendGroups(rows,references).map(
+          group=>[group.name,group.entries.map(entry=>entry.name)]);
+        process.stdout.write(JSON.stringify({
+          full:snapshot(evidence),
+          hidden:snapshot(evidence.filter(row=>row.model!=='gpt_6_luna_chat'))
+        }));
+        """,
+        "site/report.js",
+    )
+    assert result["full"] == [
+        ["GPT-6 Luna Chat", ["Zero-shot · Title"]],
+        [
+            "d3",
+            [
+                "Zero-shot · Title",
+                "Zero-shot · title + desc",
+                "Few-shot · Title",
+                "Few-shot · title + desc",
+            ],
+        ],
+        ["Published baselines", ["LTS · Text"]],
+        ["Reference lines", ["Random review", "95% TPR reference"]],
+    ]
+    assert result["hidden"] == result["full"][1:]
+
+
+@pytest.mark.parametrize(
     "options,inputs,models,prompts,selected_inputs",
     [
         (

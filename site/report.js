@@ -41,14 +41,85 @@
     const task = key.split('-')[0];
     const input = task === 'sharks' ? 'title_and_desc' : task === 'birds' ? 'combined_text' : 'title';
     const available = plottableRows(rows);
-    const candidate = available.find(row => row.kind === 'measured' &&
-      row.model === 'd3_27b_q4_k_m' && row.prompt === 'zero-shot' && row.input === input);
+    const measured = available.filter(row => row.kind === 'measured' &&
+      row.prompt === 'zero-shot' && sameOption('input', row.input, input));
     return {
-      model: candidate ? [candidate.model] : [],
-      prompt: candidate ? [candidate.prompt] : [],
-      input: candidate ? [candidate.input] : [],
+      model: availableValues(measured, 'model'),
+      prompt: ['zero-shot'],
+      input: [input],
       baselines: available.filter(row => row.kind === 'published').map(row => row.series)
     };
+  }
+  const rocDashes = {solid:'solid', longdash:'15px,5px',
+    dashdot:'9px,3px,3px,3px', dot:'3px,3px'};
+  function rocStyle(row) {
+    if (row.kind === 'published') {
+      return {symbol:row.input_modality === 'text-image' ? 'square' : 'x', zorder:4};
+    }
+    const description = sameOption('input', row.input, 'title_and_desc');
+    if (!row.points?.length || row.point) {
+      const filled = row.model === 'gpt_6_luna_chat' ? description : !description;
+      return {symbol:filled ? 'diamond' : 'diamond-open', zorder:description ? 6 : 5};
+    }
+    const fewShot = row.prompt === 'few-shot';
+    const pattern = description ? (fewShot ? 'dashdot' : 'solid') : (fewShot ? 'dot' : 'longdash');
+    return {dash:rocDashes[pattern],
+      zorder:description ? 1 : 0};
+  }
+  function rocLine(points, smoothing) {
+    const measured = points.map(([fpr, tpr]) => [fpr * 100, tpr * 100]);
+    const first = measured[0], last = measured.at(-1);
+    if (smoothing === 0 || !first || (first[0] === last[0] && first[1] === last[1])) {
+      return {x:measured.map(point => point[0]), y:measured.map(point => point[1]), shape:'hv'};
+    }
+
+    // Integrate the staircase by distance along the path so a cluster of
+    // closely spaced thresholds does not get undue weight in the average.
+    const path = [{distance:0, x:first[0], y:first[1], areaX:0, areaY:0}];
+    function addVertex(x, y) {
+      const previous = path.at(-1);
+      const distance = (x - first[0]) + (y - first[1]);
+      const length = distance - previous.distance;
+      if (length > 0) path.push({distance,x,y,
+        areaX:previous.areaX + length * (previous.x + x) / 2,
+        areaY:previous.areaY + length * (previous.y + y) / 2});
+    }
+    for (let i = 1; i < measured.length; i++) {
+      const [x, y] = measured[i];
+      addVertex(x, measured[i - 1][1]);
+      addVertex(x, y);
+    }
+    function integral(distance) {
+      let left = 0, right = path.length - 1;
+      while (right - left > 1) {
+        const middle = Math.floor((left + right) / 2);
+        if (path[middle].distance <= distance) left = middle;
+        else right = middle;
+      }
+      const start = path[left], end = path[right];
+      const length = distance - start.distance;
+      const fraction = length / (end.distance - start.distance);
+      return [start.areaX + length * (start.x + (end.x - start.x) * fraction / 2),
+        start.areaY + length * (start.y + (end.y - start.y) * fraction / 2)];
+    }
+    const total = path.at(-1).distance;
+    const bandwidth = total * 0.05 * smoothing / 100;
+    const samples = 1024;
+    const x = [first[0]], y = [first[1]];
+    for (let i = 1; i < samples; i++) {
+      const center = total * i / samples;
+      // Both bounds move forward along the path. The symmetric window
+      // shrinks to zero at the endpoints.
+      const radius = Math.min(bandwidth, center, total - center);
+      const left = center - radius, right = center + radius;
+      const [leftX, leftY] = integral(left);
+      const [rightX, rightY] = integral(right);
+      // Guard against roundoff from subtracting nearly equal integrals.
+      x.push(Math.min(last[0], Math.max(x.at(-1), (rightX - leftX) / (right - left))));
+      y.push(Math.min(last[1], Math.max(y.at(-1), (rightY - leftY) / (right - left))));
+    }
+    x.push(last[0]); y.push(last[1]);
+    return {x,y,shape:'linear'};
   }
   function selectRows(rows, selection) {
     return rows.filter(row => row.kind === 'published'
@@ -61,6 +132,27 @@
       ? ['zero-shot', 'few-shot'] : ['title', 'title_and_desc', 'combined_text'];
     const ordered=[...preferred.filter(value => values.includes(value)), ...values.filter(value => !preferred.includes(value))];
     return ordered.filter((value,index)=>ordered.findIndex(other=>sameOption(field,other,value))===index);
+  }
+  function rocLegendGroups(rows, references) {
+    const groups = availableValues(rows, 'model').map(model => {
+      const configs = rows.filter(row => row.kind === 'measured' && row.model === model);
+      const entries = [];
+      for (const prompt of availableValues(configs, 'prompt')) {
+        for (const input of availableValues(configs, 'input')) {
+          for (const row of configs.filter(row => row.prompt === prompt &&
+            sameOption('input', row.input, input))) {
+            entries.push({row,name:[labelFor('prompt', prompt), labelFor('input', input)].join(' · ')});
+          }
+        }
+      }
+      return {id:'model:' + model,name:labelFor('model', model),entries};
+    });
+    const published = rows.filter(row => row.kind === 'published');
+    if (published.length) groups.push({id:'published',name:'Published baselines',
+      entries:published.map(row => ({row,name:seriesLabel(row)}))});
+    if (references.length) groups.push({id:'references',name:'Reference lines',
+      entries:references.map(reference => ({reference,name:reference.name}))});
+    return groups;
   }
   function linkedRocSelection(available, selection, options) {
     // Validate the complete requested view before changing any existing checkbox.
@@ -140,24 +232,46 @@
       rows() {
         const selected = selectRows(available, selection);
         message.textContent = selected.some(row => row.kind === 'measured') ? '' : defaultMissing && !selection.model.length
-          ? 'The requested d3 zero-shot default is unavailable. Select a model, prompt and input to display measured results.'
+          ? 'No zero-shot results match the default input. Select a model, prompt and input to display measured results.'
           : 'No measured configurations match these selections.';
         return selected;
       },
-      legend(container, selected, colorFor, references) {
+      legend(container, groups, colorFor) {
         container.replaceChildren();
-        function entry(text, color, dash, marker) {
+        const markers = {square:'■', x:'×', diamond:'◆', 'diamond-open':'◇'};
+        function entry(text, color, {dash, symbol}) {
           const item = document.createElement('div'); item.className = 'readonly-legend-item';
-          const swatch = document.createElement('span');
-          swatch.className = marker ? 'legend-marker' : 'legend-swatch';
-          if (marker) { swatch.textContent = marker; swatch.style.color = color; }
-          else { swatch.style.borderColor = color; if (dash) swatch.style.borderStyle = 'dashed'; }
+          const swatch = symbol ? document.createElement('span')
+            : document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          swatch.setAttribute('aria-hidden', 'true');
+          if (symbol) {
+            swatch.className = 'legend-marker';
+            swatch.textContent = markers[symbol]; swatch.style.color = color;
+          } else {
+            swatch.setAttribute('class', 'legend-swatch');
+            const line = document.createElementNS(swatch.namespaceURI, 'line');
+            for (const [name, value] of Object.entries({x2:'100%', y1:4, y2:4,
+              stroke:color, 'stroke-width':2.4, 'stroke-dasharray':dash === 'solid' ? '' : dash})) {
+              line.setAttribute(name, value);
+            }
+            swatch.append(line);
+          }
           const label = document.createElement('span'); label.textContent = text;
-          item.append(swatch, label); container.append(item);
+          item.append(swatch, label);
+          return item;
         }
-        for (const row of selected) entry(seriesLabel(row), colorFor(row), row.prompt === 'few-shot',
-          row.kind === 'published' ? (row.input_modality === 'text-image' ? '■' : '×') : row.point ? '◆' : null);
-        for (const reference of references) entry(reference.name, reference.color, true, null);
+        for (const group of groups) {
+          const section = document.createElement('div');
+          section.className = 'roc-legend-group';
+          const heading = document.createElement('h4');
+          heading.textContent = group.name;
+          section.append(heading);
+          for (const {name,row,reference} of group.entries) {
+            section.append(row ? entry(name,colorFor(row),rocStyle(row))
+              : entry(name,reference.color,{dash:rocDashes.dot}));
+          }
+          container.append(section);
+        }
       }
     };
   }
@@ -382,7 +496,7 @@
     panel.querySelector('.resource-svg').onclick=()=>download('svg');
     render();
   }
-  const api = {theme, figureTheme, axisTheme, labelFor, seriesLabel, plottableRows, defaultSelection, selectRows, availableValues, linkedRocSelection, createSelection, initializeTabs, promptSelection, initializePromptViews, initializeTableGrouping, resourcePlotSpec, initializeResources};
+  const api = {theme, figureTheme, axisTheme, labelFor, seriesLabel, plottableRows, defaultSelection, selectRows, availableValues, linkedRocSelection, rocStyle, rocLine, rocLegendGroups, createSelection, initializeTabs, promptSelection, initializePromptViews, initializeTableGrouping, resourcePlotSpec, initializeResources};
   root.WildlifeReport = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(globalThis);

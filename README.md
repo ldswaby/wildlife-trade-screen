@@ -214,6 +214,10 @@ python site/build.py build
 
 Open `build/site/report.html` for the tables, figures and narrative. Edit the Markdown in `report/` and repeat the build to update the writing. Tables and charts regenerate from the selected runs; review the prose if fresh results differ.
 
+Figure 1 starts with every available zero-shot model for the default input: title + description for Shark Products and Live Birds, and title only for Animal Products. To compare inputs and prompts, use the checkboxes above the plot. Colour identifies the model. Zero-shot curves use long dashes for title only and solid lines for title + description. Few-shot curves use dotted lines for title only and dash–dot lines for title + description. GPT-6 Luna Chat uses hollow diamonds for title only and filled diamonds for title + description.
+
+Use **Smoothing** beside **Reset view** to locally average the empirical ROC path for display. At 0 the line shows the original staircase. Higher values use a wider averaging window. Threshold tooltips still show the empirical coordinates, which can lie off the smoothed line. The fixed 0.5 cutoff marker and reported metrics retain their measured values. The legend groups selected configurations by model, followed by published baselines and reference lines. PNG and SVG downloads show the same groups, current axis ranges and smoothing value.
+
 To export the selected numerical results as one CSV:
 
 ```bash

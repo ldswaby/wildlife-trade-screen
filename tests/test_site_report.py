@@ -182,7 +182,8 @@ def test_dataset_defaults_available_options_and_friendly_labels() -> None:
         sharks:api.defaultSelection('sharks-fixture',rows),
         animals:api.defaultSelection('animals-fixture',rows),
         birds:api.defaultSelection('birds-fixture',rows),
-        missing:api.defaultSelection('sharks-fixture',rows.filter(row=>row.input!=='title_and_desc')),
+        missing:api.defaultSelection('sharks-fixture',rows.filter(row=>
+          !['title_and_desc','combined_text'].includes(row.input))),
         inputs:api.availableValues(available,'input'),
         label:api.seriesLabel(rows[1]), combinedLabel:api.seriesLabel(rows[2]),
         selected:api.selectRows(rows,{model:['d3_27b_q4_k_m'],prompt:['zero-shot'],
@@ -204,7 +205,12 @@ def test_dataset_defaults_available_options_and_friendly_labels() -> None:
             "input": [value],
             "baselines": ["published"],
         }
-    assert result["missing"] == {"model": [], "prompt": [], "input": [], "baselines": ["published"]}
+    assert result["missing"] == {
+        "model": [],
+        "prompt": ["zero-shot"],
+        "input": ["title_and_desc"],
+        "baselines": ["published"],
+    }
     assert result["inputs"] == ["title", "title_and_desc"]
     assert result["label"] == "d3 · Zero-shot · title + desc"
     assert result["combinedLabel"] == "d3 · Zero-shot · title + desc"
